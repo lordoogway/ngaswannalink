@@ -2,13 +2,11 @@ import asyncio
 import json
 import time
 import websockets
-from rich.console import Console    
+from rich.console import Console
 from rich.live import Live
 from rich.table import Table
 
 console = Console()
-
-# chain free btw
 
 CHAINS = {
     "ethereum": {"url": "wss://ethereum-rpc.publicnode.com", "min_eth": 10.0},
@@ -31,35 +29,33 @@ async def watch_whales(chain_name: str, ws_url: str, min_eth: float):
                 await ws.recv()
 
                 async for raw_msg in ws:
-                    data = json.loads(raw_msg)
-                    if "params" in data:
-                        block_hash = data["params"]["result"]["hash"]
+                    message = json.loads(raw_msg)
+                    if "params" in message:
+                        # newHeads has no transactions, so fetch the full block
                         await ws.send(json.dumps({
                             "jsonrpc": "2.0",
                             "id": 2,
                             "method": "eth_getBlockByHash",
-                            "params": [block_hash, True],
+                            "params": [message["params"]["result"]["hash"], True],
                         }))
-                    elif data.get("id") == 2 and data.get("result"):
-                        txs = data["result"].get("transactions", [])
-                        for tx in txs:
+                    elif message.get("id") == 2 and message.get("result"):
+                        for tx in message["result"].get("transactions", []):
                             value_eth = int(tx["value"], 16) / 1e18
-                            if value_eth >= min_eth:
-                                whale_txs.insert(0, {
-                                    "chain": chain_name,
-                                    "hash": tx["hash"][:14] + "...",
-                                    "from": tx["from"][:10] + "...",
-                                    "to": (tx["to"][:10] + "...") if tx.get("to") else "CONTRACT_CREATE",
-                                    "value": value_eth,
-                                    "time": time.time(),
-                                })
-                                if len(whale_txs) > 20:
-                                    whale_txs.pop()
+                            if value_eth < min_eth:
+                                continue
+                            whale_txs.insert(0, {
+                                "chain": chain_name,
+                                "hash": tx["hash"][:14] + "...",
+                                "from": tx["from"][:10] + "...",
+                                "to": (tx["to"][:10] + "...") if tx.get("to") else "CONTRACT_CREATE",
+                                "value": value_eth,
+                                "time": time.time(),
+                            })
+                            if len(whale_txs) > 20:
+                                whale_txs.pop()
         except Exception as e:
             console.log(f"[red][{chain_name}] Reconnecting: {e}[/red]")
             await asyncio.sleep(3)
-
-# render table fuck around with coors if u wanna
 
 def render_table() -> Table:
     table = Table(title="ngaswannalink // Live Whale Radar", expand=True)
@@ -80,7 +76,7 @@ def render_table() -> Table:
     return table
 
 async def main():
-    tasks = [
+    listeners = [
         asyncio.create_task(watch_whales(name, cfg["url"], cfg["min_eth"]))
         for name, cfg in CHAINS.items()
     ]
@@ -89,8 +85,6 @@ async def main():
         while True:
             live.update(render_table())
             await asyncio.sleep(0.25)
-
-# MAIN
 
 if __name__ == "__main__":
     try:
